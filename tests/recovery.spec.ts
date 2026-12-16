@@ -49,7 +49,7 @@ test('recover a failed stop while another dispatcher holds a stale form', async 
   await peer.getByLabel('Courier instructions').fill('Call from the north gate.')
   await caption(page, 'Two dispatchers open order #4818')
   await pause(page)
-  await page.getByRole('button', { name: /Failed 2/ }).click()
+  await page.getByRole('button', { name: 'Failed 2', exact: true }).click()
   await expect(page.locator('.order')).toHaveCount(2)
   await pause(page)
   await page.getByRole('button', { name: 'Recover', exact: true }).click()
