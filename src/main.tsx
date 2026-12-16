@@ -123,8 +123,10 @@ function App() {
   function showRecovery() {
     report('')
     edit(order)
-    modal.current?.showModal()
   }
+  useEffect(() => {
+    if (editing) modal.current?.showModal()
+  }, [editing])
   return (
     <>
       <a className="skip" href="#queue">
