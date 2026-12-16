@@ -70,7 +70,7 @@ test('recover a failed stop while another dispatcher holds a stale form', async 
   await expect(page.getByRole('alert')).toContainText('has changed')
   await caption(page, 'The stale action is rejected (HTTP 409)')
   await pause(page, 2800)
-  await page.keyboard.press('Escape')
+  await page.getByText('Review timeline').click()
   await expect(page.getByText('Retry dispatched')).toBeVisible()
   await caption(page, 'One retry, with the original failure preserved')
   await peer.close()

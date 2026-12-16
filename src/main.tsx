@@ -36,12 +36,15 @@ const icons = {
 }
 const time = (at: string) =>
   new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
+class StaleOrder extends Error {}
 async function post(url: string, data: unknown) {
   const response = await fetch('/api/' + url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   })
+  if (response.status === 409)
+    throw new StaleOrder('This order has changed. Review the latest timeline.')
   if (!response.ok)
     throw Error(
       (await response.json().catch(() => null))?.error ?? 'Action failed. Reconnect and try again.',
@@ -66,6 +69,7 @@ function App() {
   const [editing, edit] = useState<Order | null>(null),
     [error, report] = useState(''),
     [pending, setPending] = useState(false)
+  const [stale, setStale] = useState(false)
   const input = useRef<HTMLInputElement>(null),
     modal = useRef<HTMLDialogElement>(null),
     help = useRef<HTMLDialogElement>(null)
@@ -122,6 +126,7 @@ function App() {
   }
   function showRecovery() {
     report('')
+    setStale(false)
     edit(order)
   }
   useEffect(() => {
@@ -348,6 +353,11 @@ function App() {
         ref={modal}
         aria-labelledby="recover"
         onClose={() => {
+          if (stale && editing) {
+            clear()
+            select(editing.id)
+            details.current?.focus()
+          }
           edit(null)
           report('')
         }}
@@ -356,6 +366,10 @@ function App() {
           <form
             onSubmit={async (event) => {
               event.preventDefault()
+              if (stale) {
+                modal.current?.close()
+                return
+              }
               const data = new FormData(event.currentTarget)
               setPending(true)
               report('')
@@ -369,6 +383,7 @@ function App() {
                 modal.current?.close()
                 details.current?.focus()
               } catch (e) {
+                setStale(e instanceof StaleOrder)
                 report((e as Error).message)
               } finally {
                 setPending(false)
@@ -389,7 +404,7 @@ function App() {
             </p>
             <label>
               Next action
-              <select name="action">
+              <select name="action" disabled={stale}>
                 {recovery.map((a) => (
                   <option key={a}>{a}</option>
                 ))}
@@ -398,6 +413,7 @@ function App() {
             <label>
               Courier instructions
               <textarea
+                disabled={stale}
                 name="note"
                 required
                 minLength={3}
@@ -406,9 +422,9 @@ function App() {
               />
             </label>
             {error && <p role="alert">{error}</p>}
-            <button className="primary" disabled={pending || !online}>
+            <button className="primary" disabled={pending || (!stale && !online)}>
               <RotateCcw size={16} />
-              Confirm recovery
+              {stale ? 'Review timeline' : 'Confirm recovery'}
             </button>
           </form>
         )}
