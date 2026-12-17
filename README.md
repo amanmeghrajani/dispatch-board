@@ -36,8 +36,10 @@ flowchart LR
 
 [The store](server/store.ts) updates a matching failed order and appends its event in one SQL statement. A competing command that moves zero rows cannot insert history. The dialog keeps its original version while the board continues to receive updates. A reconnect gets a fresh snapshot.
 
+**Lost confirmations.** Each recovery carries a UUID in `Idempotency-Key`. The history row doubles as its receipt. If the reply goes missing, [Retry same recovery](docs/confirmation.png) reuses the original key and instructions. A match on order, version, action and trimmed note returns 204 with `Idempotency-Replayed: true`, even after delivery. A competing dispatcher gets 409. The client keeps its key only while the dialog is open, and receipts last for the demo database's lifetime.
+
 The complete snapshot keeps recovery simple for twelve stops. Larger fleets would need pagination, resumable deltas and a shared event channel across API instances. The single-process simulator advances every 18 seconds with subscribers, or on command, until the queue drains. Routes are schematic. This loopback demo has no authentication or real courier integration.
 
 ## Verification
 
-After setup, `npm run check` type-checks, builds and runs API tests against a separate temporary PostgreSQL instance. Run `npx playwright install chromium && npx playwright test` for the two-tab race, keyboard navigation, responsive layout and axe checks. `npm run record` also writes annotated browser recordings to `test-results/` and refreshes screenshots. The annotations describe the test actions and appear only during recording.
+After setup, `npm run check` type-checks, builds and runs API tests against a separate temporary PostgreSQL instance. Run `npx playwright install chromium && npx playwright test` for the two-tab race, keyboard navigation, responsive layout and axe checks. The [lost confirmation test](tests/recovery.spec.ts) drops one real response after commit and retries the same request. `npm run record` writes browser recordings to `test-results/` and refreshes screenshots. Walkthrough captions appear only during recording.

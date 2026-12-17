@@ -27,6 +27,10 @@ const stops = [
 
 export async function seed() {
   await pool.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
+  await seedOrders()
+}
+
+export async function seedOrders() {
   for (const [i, [stop, address, area, driver, state]] of stops.entries()) {
     const events: [Stage, string, string][] = [
       ['queued', 'Order received', 'North depot · Bayport'],
@@ -53,14 +57,10 @@ export async function seed() {
     ])
     for (const [j, [stage, title, note]] of events.entries()) {
       const at = new Date(Date.now() - (51 + i * 2 - [0, 5, 17, 46][j]) * 60000)
-      await pool.query('INSERT INTO history VALUES($1,$2,$3,$4,$5,$6)', [
-        id,
-        j + 1,
-        at,
-        stage,
-        title,
-        note,
-      ])
+      await pool.query(
+        'INSERT INTO history(order_id,version,at,stage,title,note) VALUES($1,$2,$3,$4,$5,$6)',
+        [id, j + 1, at, stage, title, note],
+      )
     }
   }
 }
@@ -80,16 +80,35 @@ export async function transition(
   version: number,
   from: Stage,
   entry: Omit<Entry, 'at'>,
+  recoveryKey?: string,
 ) {
   const result = await pool.query(
     `WITH moved AS (
  UPDATE orders SET stage=$4,version=version+1 WHERE id=$1 AND version=$2 AND stage=$3
+ AND ($7::uuid IS NULL OR NOT EXISTS (
+   SELECT 1 FROM history WHERE order_id=$1 AND recovery_key=$7))
  RETURNING id,version,stage)
- INSERT INTO history(order_id,version,stage,title,note)
- SELECT id,version,stage,$5,$6 FROM moved`,
-    [id, version, from, entry.stage, entry.title, entry.note],
+ INSERT INTO history(order_id,version,stage,title,note,recovery_key)
+ SELECT id,version,stage,$5,$6,$7 FROM moved`,
+    [id, version, from, entry.stage, entry.title, entry.note, recoveryKey],
   )
   return result.rowCount === 1
+}
+
+export async function recover(id: number, version: number, entry: Omit<Entry, 'at'>, key?: string) {
+  if (await transition(id, version, 'failed', entry, key)) return 'applied'
+  if (!key) return 'conflict'
+
+  // A competing UPDATE may have committed while we waited for its lock. A new
+  // READ COMMITTED statement sees that receipt, even if the stop has moved on.
+  const receipt = await pool.query(
+    `SELECT version,note FROM history WHERE order_id=$1 AND recovery_key=$2`,
+    [id, key],
+  )
+  const match = receipt.rows[0]
+  return match && match.version === version + 1 && match.note === entry.note
+    ? 'replayed'
+    : 'conflict'
 }
 
 export async function step() {

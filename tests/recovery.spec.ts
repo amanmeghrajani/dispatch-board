@@ -83,6 +83,39 @@ test('recover a failed stop while another dispatcher holds a stale form', async 
   await pause(page, 2500)
 })
 
+test('a lost confirmation can be retried without dispatching twice', async ({ page }) => {
+  const keys: string[] = []
+  const statuses: number[] = []
+  await page.route('**/api/orders/4813/recovery', async (route) => {
+    keys.push(route.request().headers()['idempotency-key'])
+    const response = await route.fetch()
+    statuses.push(response.status())
+    // PostgreSQL committed and the feed was updated. Drop the HTTP response once.
+    if (keys.length === 1) return route.abort('failed')
+    await route.fulfill({ response })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /#4813/ }).click()
+  await page.getByRole('button', { name: 'Recover', exact: true }).click()
+  await page.getByLabel('Courier instructions').fill('Use the courtyard gate.')
+  await page.getByText('Confirm recovery').click()
+  await expect(page.getByRole('alert')).toContainText('No confirmation')
+  await expect(page.getByLabel('Courier instructions')).toBeDisabled()
+  await expect(page.getByLabel('Next action')).toBeDisabled()
+  await accessible(page)
+  await capture(page, 'confirmation')
+  await page.setViewportSize({ width: 375, height: 740 })
+  await accessible(page)
+  await page.getByRole('button', { name: 'Retry same recovery' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.detail')).toBeFocused()
+  await expect(page.getByText('Retry dispatched')).toHaveCount(1)
+  await expect(page.getByText(/Use the courtyard gate/)).toHaveCount(1)
+  expect(statuses).toEqual([204, 204])
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+})
+
 // Only annotate the recorded walkthrough. The board and both requests run unmodified.
 async function caption(page: Page, text: string) {
   if (!process.env.RECORD) return

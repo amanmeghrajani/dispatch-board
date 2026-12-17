@@ -9,5 +9,7 @@ CREATE TABLE history (
   version int NOT NULL,
   at timestamptz NOT NULL DEFAULT clock_timestamp(),
   stage stage NOT NULL, title text NOT NULL, note text NOT NULL,
+  recovery_key uuid,
+  UNIQUE(order_id,recovery_key),
   PRIMARY KEY(order_id,version)
 );

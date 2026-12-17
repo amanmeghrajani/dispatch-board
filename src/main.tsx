@@ -37,12 +37,31 @@ const icons = {
 const time = (at: string) =>
   new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
 class StaleOrder extends Error {}
-async function post(url: string, data: unknown) {
-  const response = await fetch('/api/' + url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  })
+class Unconfirmed extends Error {
+  constructor() {
+    super(
+      'No confirmation received. Retry with these instructions to check or complete the recovery.',
+    )
+  }
+}
+type RecoveryCommand = { key: string; body: { version: number; action: string; note: string } }
+async function post(url: string, data: unknown, key?: string) {
+  let response: Response
+  try {
+    response = await fetch('/api/' + url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(8000),
+    })
+  } catch {
+    if (key) throw new Unconfirmed()
+    throw Error('Simulation did not respond. Check the live feed.')
+  }
+  if (key && response.status >= 500) throw new Unconfirmed()
   if (response.status === 409)
     throw new StaleOrder('This order has changed. Review the latest timeline.')
   if (!response.ok)
@@ -70,6 +89,8 @@ function App() {
     [error, report] = useState(''),
     [pending, setPending] = useState(false)
   const [stale, setStale] = useState(false)
+  const [retry, setRetry] = useState<RecoveryCommand | null>(null)
+  const locked = pending || stale || retry !== null
   const input = useRef<HTMLInputElement>(null),
     modal = useRef<HTMLDialogElement>(null),
     help = useRef<HTMLDialogElement>(null)
@@ -127,6 +148,7 @@ function App() {
   function showRecovery() {
     report('')
     setStale(false)
+    setRetry(null)
     edit(order)
   }
   useEffect(() => {
@@ -352,6 +374,9 @@ function App() {
       <dialog
         ref={modal}
         aria-labelledby="recover"
+        onCancel={(event) => {
+          if (pending) event.preventDefault()
+        }}
         onClose={() => {
           if (stale && editing) {
             clear()
@@ -359,6 +384,7 @@ function App() {
             details.current?.focus()
           }
           edit(null)
+          setRetry(null)
           report('')
         }}
       >
@@ -370,19 +396,26 @@ function App() {
                 modal.current?.close()
                 return
               }
+              if (pending || !online) return
               const data = new FormData(event.currentTarget)
+              const command = retry ?? {
+                key: crypto.randomUUID(),
+                body: {
+                  version: editing.version,
+                  action: String(data.get('action')),
+                  note: String(data.get('note')),
+                },
+              }
               setPending(true)
               report('')
               try {
-                await post('orders/' + editing.id + '/recovery', {
-                  ...Object.fromEntries(data),
-                  version: editing.version,
-                })
+                await post('orders/' + editing.id + '/recovery', command.body, command.key)
                 clear()
                 select(editing.id)
                 modal.current?.close()
                 details.current?.focus()
               } catch (e) {
+                setRetry(e instanceof Unconfirmed ? command : null)
                 setStale(e instanceof StaleOrder)
                 report((e as Error).message)
               } finally {
@@ -394,6 +427,7 @@ function App() {
               className="close"
               type="button"
               aria-label="Cancel"
+              disabled={pending}
               onClick={() => modal.current?.close()}
             >
               <X />
@@ -404,7 +438,7 @@ function App() {
             </p>
             <label>
               Next action
-              <select name="action" disabled={stale}>
+              <select name="action" disabled={locked}>
                 {recovery.map((a) => (
                   <option key={a}>{a}</option>
                 ))}
@@ -413,7 +447,7 @@ function App() {
             <label>
               Courier instructions
               <textarea
-                disabled={stale}
+                disabled={locked}
                 name="note"
                 required
                 minLength={3}
@@ -424,7 +458,13 @@ function App() {
             {error && <p role="alert">{error}</p>}
             <button className="primary" disabled={pending || (!stale && !online)}>
               <RotateCcw size={16} />
-              {stale ? 'Review timeline' : 'Confirm recovery'}
+              {pending
+                ? 'Confirming…'
+                : stale
+                  ? 'Review timeline'
+                  : retry
+                    ? 'Retry same recovery'
+                    : 'Confirm recovery'}
             </button>
           </form>
         )}
