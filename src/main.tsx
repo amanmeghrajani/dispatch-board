@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Package,
@@ -95,9 +95,17 @@ function App() {
     modal = useRef<HTMLDialogElement>(null),
     help = useRef<HTMLDialogElement>(null)
   const details = useRef<HTMLElement>(null)
+  const queue = useRef<HTMLDivElement>(null)
+  const beforeUpdate = useRef<HTMLButtonElement | null>(null)
+  const [movedId, setMovedId] = useState<number | null>(null)
+  const moved = board.orders.find((o) => o.id === movedId)
   useEffect(() => {
     const feed = new EventSource('/api/live')
     feed.onmessage = (event) => {
+      // Capture the actual focus owner before React reconciles the new queue.
+      const focused = document.activeElement
+      beforeUpdate.current =
+        focused instanceof HTMLButtonElement && focused.dataset.stop ? focused : null
       setBoard(JSON.parse(event.data))
       setOnline(true)
     }
@@ -132,6 +140,25 @@ function App() {
         .includes(query.trim().toLowerCase().replace(/^#/, '')),
   )
   const order = visible.find((o) => o.id === selected) ?? visible[0]
+  function focusRow(index: number) {
+    const rows = queue.current?.querySelectorAll<HTMLButtonElement>('.order')
+    if (!rows?.length) {
+      queue.current?.querySelector('button')?.focus()
+      return
+    }
+    const row = rows[Math.max(0, Math.min(index, rows.length - 1))]
+    select(Number(row.dataset.stop))
+    row.focus()
+  }
+  useLayoutEffect(() => {
+    const old = beforeUpdate.current
+    beforeUpdate.current = null
+    // Never steal focus from a search, open dialog or newer user interaction.
+    if (!old || old.isConnected || document.activeElement !== document.body) return
+    setMovedId(Number(old.dataset.stop))
+    if (old.dataset.position !== undefined) focusRow(Number(old.dataset.position))
+    else details.current?.focus()
+  }, [board])
   const active = board.orders.some((o) => o.stage === 'queued' || o.stage === 'transit')
   const simulate = async (action: string) => {
     report('')
@@ -144,8 +171,10 @@ function App() {
   const clear = () => {
     setQuery('')
     setFacet('all')
+    setMovedId(null)
   }
   function showRecovery() {
+    setMovedId(null)
     report('')
     setStale(false)
     setRetry(null)
@@ -208,7 +237,15 @@ function App() {
           {facets.map((f) => {
             const Icon = icons[f]
             return (
-              <button className={f} aria-pressed={facet === f} key={f} onClick={() => setFacet(f)}>
+              <button
+                className={f}
+                aria-pressed={facet === f}
+                key={f}
+                onClick={() => {
+                  setMovedId(null)
+                  setFacet(f)
+                }}
+              >
                 <span>
                   <Icon />
                   {names[f]}
@@ -234,16 +271,43 @@ function App() {
                   placeholder="Search orders, stops, couriers"
                   aria-label="Search orders, stops, couriers"
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setQuery('')
+                    if (e.key === 'Escape') {
+                      setQuery('')
+                      setMovedId(null)
+                    }
                     if (e.key === 'ArrowDown') {
                       e.preventDefault()
-                      document.querySelector<HTMLButtonElement>('.order')?.focus()
+                      focusRow(0)
                     }
                   }}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    setMovedId(null)
+                  }}
                 />
                 <kbd>/</kbd>
               </label>
+            </div>
+            <div role="status" className="queue-change">
+              {moved && (
+                <>
+                  <span>
+                    <Radio size={16} />
+                    Order #{moved.id} is now {labels[moved.stage].toLowerCase()}.
+                  </span>
+                  <button
+                    onClick={() => {
+                      setFacet('all')
+                      select(moved.id)
+                      setMovedId(null)
+                      details.current?.focus()
+                    }}
+                  >
+                    View #{moved.id}
+                    <ArrowRight size={15} />
+                  </button>
+                </>
+              )}
             </div>
             <div className="row titles" aria-hidden="true">
               <span>Order</span>
@@ -252,10 +316,12 @@ function App() {
               <span>Status</span>
               <span>Updated</span>
             </div>
-            <div className="list">
+            <div className="list" ref={queue}>
               {visible.map((o, i) => (
                 <button
                   key={o.id}
+                  data-stop={o.id}
+                  data-position={i}
                   className="order row"
                   aria-pressed={order.id === o.id}
                   onKeyDown={(event) => {
@@ -269,14 +335,11 @@ function App() {
                     )[event.key]
                     if (next !== undefined) {
                       event.preventDefault()
-                      const index = Math.max(0, Math.min(next, visible.length - 1))
-                      ;(
-                        event.currentTarget.parentElement!.children[index] as HTMLButtonElement
-                      ).focus()
-                      select(visible[index].id)
+                      focusRow(next)
                     }
                   }}
                   onClick={() => {
+                    setMovedId(null)
                     select(o.id)
                     if (window.matchMedia('(max-width: 900px)').matches) details.current?.focus()
                   }}
@@ -297,7 +360,14 @@ function App() {
                   {board.revision ? (
                     <>
                       <p>No matching orders</p>
-                      <button onClick={clear}>Clear filters</button>
+                      <button
+                        onClick={() => {
+                          clear()
+                          input.current?.focus()
+                        }}
+                      >
+                        Clear filters
+                      </button>
                     </>
                   ) : (
                     <p>Connecting to the depot…</p>
@@ -333,12 +403,17 @@ function App() {
                   </div>
                 </div>
                 {order.stage === 'failed' && (
-                  <div className="exception">
+                  <div className="exception" key={order.id}>
                     <span>
                       <TriangleAlert size={18} />
                       {order.events[0].note}
                     </span>
-                    <button className="primary" disabled={!online} onClick={showRecovery}>
+                    <button
+                      className="primary"
+                      data-stop={order.id}
+                      disabled={!online}
+                      onClick={showRecovery}
+                    >
                       Recover <ArrowRight size={16} />
                     </button>
                   </div>
@@ -378,7 +453,9 @@ function App() {
           if (pending) event.preventDefault()
         }}
         onClose={() => {
-          if (stale && editing) {
+          // The trigger may have disappeared while a dispatcher was reading the dialog.
+          const latest = board.orders.find((item) => item.id === editing?.id)
+          if (editing && (stale || latest?.version !== editing.version)) {
             clear()
             select(editing.id)
             details.current?.focus()
@@ -478,7 +555,7 @@ function App() {
           <kbd>/</kbd> Search by ID, stop, area or courier
         </p>
         <p>
-          <kbd>↓</kbd> From search, focus the first result
+          <kbd>↓</kbd> From search, select the first result
         </p>
         <p>
           <kbd>↑</kbd> <kbd>↓</kbd> Select an adjacent order

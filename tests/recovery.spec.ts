@@ -26,6 +26,9 @@ test('search, keyboard selection and narrow layout', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Order #4815' })).toBeVisible()
   await page.keyboard.press('End')
   await expect(page.getByRole('heading', { name: 'Order #4810' })).toBeVisible()
+  await search.press('ArrowDown')
+  await expect(page.locator('.order').first()).toBeFocused()
+  await expect(page.getByRole('heading', { name: 'Order #4818' })).toBeVisible()
   await search.fill('not an order')
   await page.getByText('Clear filters').click()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -45,6 +48,17 @@ test('recover a failed stop while another dispatcher holds a stale form', async 
   await capture(page, 'board')
   const peer = await context.newPage()
   await peer.goto('/')
+  // A third dispatcher is about to press Enter. The same control must never
+  // silently retarget the next failed stop when the other tab recovers #4818.
+  const operator = await context.newPage()
+  await operator.goto('/')
+  await operator.getByRole('button', { name: 'Failed 2', exact: true }).click()
+  await operator.getByRole('button', { name: 'Recover', exact: true }).focus()
+  const reader = await context.newPage()
+  await reader.goto('/')
+  await reader.getByRole('button', { name: 'Failed 2', exact: true }).click()
+  await reader.getByRole('button', { name: 'Recover', exact: true }).click()
+  await reader.getByLabel('Courier instructions').focus()
   await peer.getByRole('button', { name: 'Recover', exact: true }).click()
   await peer.getByLabel('Courier instructions').fill('Call from the north gate.')
   await caption(page, 'Two dispatchers open order #4818')
@@ -64,6 +78,22 @@ test('recover a failed stop while another dispatcher holds a stale form', async 
   await pause(page)
   await peer.getByText('Confirm recovery').click()
   await expect(peer.getByText('Retry dispatched')).toBeVisible()
+  await expect(operator.getByRole('heading', { name: 'Order #4813' })).toBeVisible()
+  await operator.keyboard.press('Enter')
+  await expect(operator.getByRole('dialog')).toHaveCount(0)
+  await expect(operator.locator('.detail')).toBeFocused()
+  await operator.keyboard.press('/')
+  await operator.keyboard.press('ArrowDown')
+  await capture(operator, 'focus')
+  await operator.getByRole('button', { name: 'View #4818' }).click()
+  await expect(operator.getByRole('heading', { name: 'Order #4818' })).toBeVisible()
+  await expect(operator.getByText('Retry dispatched')).toBeVisible()
+  await operator.close()
+  await expect(reader.getByLabel('Courier instructions')).toBeFocused()
+  await reader.keyboard.press('Escape')
+  await expect(reader.locator('.detail')).toBeFocused()
+  await expect(reader.getByRole('heading', { name: 'Order #4818' })).toBeVisible()
+  await reader.close()
   await caption(page, 'Another dispatcher just sent a retry')
   await pause(page, 2000)
   await page.getByText('Confirm recovery').click()
@@ -114,6 +144,65 @@ test('a lost confirmation can be retried without dispatching twice', async ({ pa
   expect(statuses).toEqual([204, 204])
   expect(keys[0]).toBeTruthy()
   expect(keys[1]).toBe(keys[0])
+})
+
+// Step the real depot from another session. A retry waiting in the queue has priority.
+async function advancePast(page: Page, id: number, stage: string) {
+  for (let i = 0; i < 4; i++) {
+    const response = await page.request.post('/api/simulation', { data: { action: 'step' } })
+    expect(response.status()).toBe(204)
+    const orders = await (await page.request.get('/api/orders')).json()
+    if (orders.find((o: { id: number }) => o.id === id).stage !== stage) return
+  }
+  throw new Error('The expected stop did not advance')
+}
+
+test('a live status change keeps keyboard focus in the filtered queue', async ({
+  page,
+  context,
+}) => {
+  const monitor = await context.newPage()
+  await Promise.all([page.goto('/'), monitor.goto('/')])
+  for (const tab of [page, monitor]) {
+    await tab.getByRole('button', { name: /^En route \d+$/ }).click()
+    await tab.getByRole('searchbox').focus()
+  }
+  await page.getByRole('button', { name: /#4817/ }).focus()
+  await advancePast(page, 4817, 'transit')
+  const first = page.locator('.order').first()
+  await expect(first).toContainText('#4815')
+  await expect(first).toBeFocused()
+  await expect(first).toHaveAttribute('aria-pressed', 'true')
+  await expect(monitor.locator('.order').first()).toContainText('#4815')
+  await expect(monitor.getByRole('searchbox')).toBeFocused()
+  await expect(monitor.getByRole('button', { name: 'View #4817' })).toHaveCount(0)
+  await accessible(page)
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByRole('button', { name: 'View #4817' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.detail')).toBeFocused()
+  await expect(page.locator('.detail')).toContainText('Delivery failed')
+  await expect(page.getByRole('heading', { name: 'Order #4817' })).toBeVisible()
+})
+
+test('the last matching order leaves a working keyboard path back to the queue', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 760 })
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Queued \d+$/ }).click()
+  const search = page.getByRole('searchbox')
+  await search.fill('#4816')
+  await search.press('ArrowDown')
+  await expect(page.locator('.order')).toBeFocused()
+  await advancePast(page, 4816, 'queued')
+  await expect(page.getByRole('button', { name: 'Clear filters' })).toBeFocused()
+  await expect(search).toHaveValue('#4816')
+  await accessible(page)
+  await page.keyboard.press('Enter')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await expect(page.locator('.order')).toHaveCount(12)
 })
 
 // Only annotate the recorded walkthrough. The board and both requests run unmodified.

@@ -233,6 +233,28 @@ footer {
 .bar {
   padding: 17px 21px;
 }
+.queue-change:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: #edf4ff;
+  border-top: 1px solid #d1e2ff;
+  color: #1b449c;
+  padding: 9px 20px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.queue-change span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.queue-change button {
+  padding: 8px 10px;
+  border-color: #bcd0f3;
+}
 h2 {
   font-size: 19px;
   letter-spacing: -0.54px;

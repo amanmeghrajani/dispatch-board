@@ -23,6 +23,12 @@ Open [127.0.0.1:4311](http://127.0.0.1:4311). Each launch creates a fresh, socke
 - **0:55** Confirm in one tab. Submit the other form. Its captured version is stale, so the API returns 409. Choose **Review timeline** and inspect the event that actually won.
 - **1:25** In the winning tab choose **Next event**. The simulator prioritizes the retry. Both the failed attempt and the delivery remain visible. Explain why a version predicate matters even if a client disables its submit button.
 
+### When a row leaves a live queue
+
+In a fresh paused session, filter to **Failed** and press `/` then ↓. Recover #4818 in a second tab. [Focus moves to the remaining row](docs/focus.png). Press Shift+Tab and Enter to follow #4818 to its updated timeline. If the last match disappears, focus moves to **Clear filters**.
+
+Repeat with keyboard focus on **Recover**. Each action belongs to one order. When that action disappears, the details panel takes focus so Enter cannot open a different recovery. Updates leave an open form or an active search alone.
+
 ## Design
 
 ```mermaid
